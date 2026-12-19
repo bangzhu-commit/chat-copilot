@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const JSZip = require('jszip');
 const { filterNovelItems } = require('./public/question-quality');
+const { focusNotesSection, notesMarkdown } = require('./public/conversation-notes');
 
 // ── 从 .env 读取配置 ──────────────────────────────────────
 const PORT = process.env.PORT || 3000;
@@ -388,11 +389,13 @@ function formatQuestionHistory(questionHistory = []) {
     .join('\n') || '无';
 }
 
-function buildSuggestionUserPrompt(transcript, previousSummary, sceneMode, questionHistory = []) {
+function buildSuggestionUserPrompt(transcript, previousSummary, sceneMode, questionHistory = [], focusNotes = []) {
   let userPrompt = '';
   if (previousSummary) {
     userPrompt += `## 较早对话记忆\n${previousSummary}\n\n`;
   }
+  // 使用者框选并置顶的标注：人按住的方向，模型顺着走。没有标注时是空串。
+  userPrompt += focusNotesSection(focusNotes);
   userPrompt += `## 发言人使用规则\n${getSpeakerGuidance(sceneMode)}\n\n`;
   userPrompt += `## 已经展示或问过的问题\n${formatQuestionHistory(questionHistory)}\n\n`;
   userPrompt += `## 最近的对话内容\n${transcript.slice(-SUGGESTION_CONTEXT_CHARS)}`;
@@ -550,7 +553,8 @@ function buildDeepSuggestionUserPrompt({
   conversationMemory,
   questionHistory,
   contextAgeMs,
-  triggerType
+  triggerType,
+  focusNotes = []
 }) {
   let prompt = `## 场景规则\n${getDeepSceneGuidance(sceneMode)}\n\n`;
   prompt += `## 触发方式\n${triggerType === 'auto' ? '自动深度追问' : '手动深度追问'}\n\n`;
@@ -559,6 +563,7 @@ function buildDeepSuggestionUserPrompt({
     prompt += `## 较早对话记忆\n${conversationMemory.slice(-MEMORY_MAX_CHARS)}\n\n`;
   }
   prompt += `## 已经展示或问过的问题\n${formatQuestionHistory(questionHistory)}\n\n`;
+  prompt += focusNotesSection(focusNotes);
   prompt += `## 最近完成的一轮表达\n${formatDeepRound(completedRound)}\n\n`;
   prompt += `## 同一说话人前文\n${formatDeepRoundList(sameSpeakerHistory)}\n\n`;
   prompt += `## 最近其他轮次\n${formatDeepRoundList(recentRounds)}\n\n`;
@@ -848,6 +853,10 @@ function buildExportRecapUserPrompt(payload = {}) {
     prompt += `\n## 长对话记忆（覆盖较早内容）\n${String(conversationMemory).slice(-MEMORY_MAX_CHARS)}\n`;
   }
 
+  if (Array.isArray(payload.notes) && payload.notes.length > 0) {
+    prompt += `\n## 使用者现场标注（使用者自己的判断，整理时优先回应）\n${notesMarkdown(payload.notes).slice(0, 6000)}\n`;
+  }
+
   if (groupsText) {
     prompt += `\n## AI 输出卡片（主要依据）\n${groupsText.slice(-14000)}\n`;
   }
@@ -866,7 +875,7 @@ function buildExportRecapUserPrompt(payload = {}) {
 
 // ── LLM 追问生成 API ─────────────────────────────────────
 app.post('/api/generate-suggestions', async (req, res) => {
-  const { transcript, scriptContent, previousSummary, questionHistory = [], sceneMode, customPrompt } = req.body;
+  const { transcript, scriptContent, previousSummary, questionHistory = [], sceneMode, customPrompt, focusNotes = [] } = req.body;
 
   if (!transcript || transcript.trim().length === 0) {
     return res.status(400).json({ error: '对话内容为空' });
@@ -879,7 +888,7 @@ app.post('/api/generate-suggestions', async (req, res) => {
   }
 
   const systemPrompt = getSystemPrompt(sceneMode, customPrompt, scriptContent);
-  const userPrompt = buildSuggestionUserPrompt(transcript, previousSummary, sceneMode, questionHistory);
+  const userPrompt = buildSuggestionUserPrompt(transcript, previousSummary, sceneMode, questionHistory, focusNotes);
 
   try {
     const data = await callLlm([
@@ -967,7 +976,8 @@ app.post('/api/deep-suggestions', async (req, res) => {
     questionHistory = [],
     contextAgeMs = 0,
     allowStaleContext = false,
-    triggerType
+    triggerType,
+    focusNotes = []
   } = req.body;
 
   if (!DEEP_SUPPORTED_SCENES.has(sceneMode)) {
@@ -1000,7 +1010,8 @@ app.post('/api/deep-suggestions', async (req, res) => {
     conversationMemory,
     questionHistory,
     contextAgeMs,
-    triggerType
+    triggerType,
+    focusNotes
   });
 
   try {

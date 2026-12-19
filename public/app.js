@@ -51,6 +51,11 @@ let exportPromptedForSession = false;
 let stopExportPromptTimer = null;
 let isExporting = false;
 
+// 共驾标注：框选一段原话 + 当时的想法；置顶的会作为「使用者关注点」带进出题提示词。
+let transcriptNotes = [];
+let noteCounter = 0;
+let notesShowOthers = false;
+
 // 上传资料内容
 let scriptContent = '';
 let scriptMeta = null;
@@ -149,6 +154,7 @@ const $suggestionCount = document.getElementById('suggestionCount');
 const $suggestionPanelLabel = document.getElementById('suggestionPanelLabel');
 const $suggestionPanelTitle = document.getElementById('suggestionPanelTitle');
 const $transcriptContainer = document.getElementById('transcriptContainer');
+const $notesBoard = document.getElementById('notesBoard');
 const $speakerRoleControls = document.getElementById('speakerRoleControls');
 const $charCount = document.getElementById('charCount');
 const $btnScrollLock = document.getElementById('btnScrollLock');
@@ -169,6 +175,7 @@ async function init() {
   await loadConfig();
   await loadAudioDevices();
   onSceneModeChange();
+  bindNoteSelection();
   setStatus('ready', '就绪');
 
   if (!appConfig.hasAsrConfig) {
@@ -1234,6 +1241,8 @@ function renderTranscriptLine(turn) {
 
   const line = document.createElement('div');
   line.className = 'transcript-line';
+  line.dataset.turnId = turn.id;
+  if (hasNoteForTurn(turn.id)) line.classList.add('noted');
 
   const ts = document.createElement('span');
   ts.className = 'timestamp';
@@ -1278,8 +1287,453 @@ function clearTranscript() {
   turnCounter = 0;
   resetDeepState();
   resetConversationMemory();
+  transcriptNotes = [];
+  noteCounter = 0;
+  notesShowOthers = false;
+  renderNotesBoard();
   updateSpeakerRoleControls();
   updateCharCount();
+}
+
+// ── 共驾标注：框选 → 写想法 → 置顶 → 影响出题 ─────────────
+function bindNoteSelection() {
+  $transcriptContainer.addEventListener('mouseup', scheduleNoteSelection);
+  $transcriptContainer.addEventListener('touchend', scheduleNoteSelection);
+  $transcriptContainer.addEventListener('keyup', event => {
+    if (event.shiftKey) scheduleNoteSelection();
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && isNoteComposerOpen()) closeNoteComposer();
+  });
+
+  // 点输入框外面：写了字就留着草稿，空草稿才关掉。
+  document.addEventListener('pointerdown', event => {
+    if (!isNoteComposerOpen()) return;
+    const composer = getNoteComposer();
+    if (composer.contains(event.target)) return;
+    if (!composer.querySelector('textarea').value.trim()) closeNoteComposer();
+  }, true);
+
+  $notesBoard.addEventListener('click', handleNotesBoardClick);
+  $notesBoard.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      const text = event.target.closest('.note-text-editable');
+      if (text) {
+        event.preventDefault();
+        startNoteEdit(text.dataset.noteId);
+      }
+    }
+  });
+}
+
+function scheduleNoteSelection() {
+  // 等浏览器把选区定下来再读。
+  setTimeout(() => {
+    const draft = readTranscriptSelection();
+    if (draft) openNoteComposer(draft);
+  }, 0);
+}
+
+function readTranscriptSelection() {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const quote = ConversationNotes.normalizeQuote(selection.toString());
+  if (quote.length < 2) return null;
+  const range = selection.getRangeAt(0);
+  if (!$transcriptContainer.contains(range.commonAncestorContainer)) return null;
+  const startNode = range.startContainer;
+  const startEl = startNode.nodeType === 1 ? startNode : startNode.parentElement;
+  const line = startEl && startEl.closest ? startEl.closest('.transcript-line') : null;
+  return {
+    quote,
+    turnId: line?.dataset.turnId || '',
+    rect: range.getBoundingClientRect()
+  };
+}
+
+function isNoteComposerOpen() {
+  const composer = getNoteComposer();
+  return !!composer && !composer.hidden;
+}
+
+function getNoteComposer() {
+  let composer = document.getElementById('noteComposer');
+  if (composer) return composer;
+
+  composer = document.createElement('div');
+  composer.id = 'noteComposer';
+  composer.className = 'note-composer';
+  composer.hidden = true;
+  composer.setAttribute('role', 'dialog');
+  composer.setAttribute('aria-label', '给这段话写标注');
+  composer.innerHTML = [
+    '<blockquote class="note-quote"></blockquote>',
+    `<textarea rows="2" maxlength="${ConversationNotes.NOTE_TEXT_MAX_CHARS}" placeholder="此刻的想法：想追问什么、哪里不对、要记住什么…" aria-label="标注内容"></textarea>`,
+    '<div class="note-composer-actions">',
+    '<span class="note-hint">Enter 记下 · Shift+Enter 换行 · Esc 取消</span>',
+    '<button type="button" class="btn btn-plain" data-note-action="cancel">取消</button>',
+    '<button type="button" class="btn btn-primary" data-note-action="save">记下并置顶</button>',
+    '</div>'
+  ].join('');
+  document.body.appendChild(composer);
+
+  const input = composer.querySelector('textarea');
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.stopPropagation();
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      saveNoteFromComposer();
+    }
+  });
+  input.addEventListener('input', () => {
+    const save = composer.querySelector('[data-note-action="save"]');
+    save.textContent = input.value.trim() ? '记下并置顶' : '只划重点';
+  });
+  composer.addEventListener('click', event => {
+    const action = event.target.closest('[data-note-action]');
+    if (!action) return;
+    if (action.dataset.noteAction === 'save') saveNoteFromComposer();
+    else closeNoteComposer();
+  });
+  return composer;
+}
+
+function openNoteComposer(draft) {
+  const composer = getNoteComposer();
+  const width = Math.min(340, window.innerWidth - 24);
+  const left = Math.min(Math.max(12, draft.rect.left), Math.max(12, window.innerWidth - width - 12));
+  // 默认贴在选区下方；靠近底部时翻到上方，免得输入框被视口截掉。
+  const below = draft.rect.bottom + 8;
+  const top = below + 176 > window.innerHeight ? Math.max(12, draft.rect.top - 184) : below;
+
+  composer.querySelector('.note-quote').textContent = draft.quote;
+  composer.querySelector('textarea').value = '';
+  composer.querySelector('[data-note-action="save"]').textContent = '只划重点';
+  composer.dataset.turnId = draft.turnId;
+  composer.dataset.quote = draft.quote;
+  composer.style.width = `${width}px`;
+  composer.style.left = `${left}px`;
+  composer.style.top = `${top}px`;
+  composer.hidden = false;
+  composer.querySelector('textarea').focus({ preventScroll: true });
+}
+
+function closeNoteComposer() {
+  const composer = document.getElementById('noteComposer');
+  if (composer) composer.hidden = true;
+  const selection = window.getSelection();
+  if (selection) selection.removeAllRanges();
+}
+
+function saveNoteFromComposer() {
+  const composer = document.getElementById('noteComposer');
+  if (!composer) return;
+  const text = composer.querySelector('textarea').value;
+  const note = addTranscriptNote({
+    quote: composer.dataset.quote || '',
+    text,
+    turnId: composer.dataset.turnId || ''
+  });
+  closeNoteComposer();
+  return note;
+}
+
+function addTranscriptNote({ quote, text, turnId }) {
+  const normalizedQuote = ConversationNotes.normalizeQuote(quote);
+  if (!normalizedQuote) return null;
+  const turn = transcriptTurns.find(item => item.id === turnId);
+  // 写下的标注默认置顶（记下来就是为了盯住），置顶满了就只保存。
+  const pinned = ConversationNotes.canPinNote(transcriptNotes);
+  const note = {
+    id: `note-${++noteCounter}`,
+    quote: normalizedQuote,
+    text: ConversationNotes.normalizeNoteText(text),
+    turnId: turn ? turn.id : '',
+    speakerId: turn ? turn.speakerId || '' : '',
+    createdAt: Date.now(),
+    pinned
+  };
+  transcriptNotes.push(note);
+  renderNotesBoard();
+  updateNoteMarks();
+  if (!pinned) flashNotesNotice(`置顶已满 ${ConversationNotes.PINNED_NOTE_LIMIT} 条，这条已保存但没有置顶`);
+  return note;
+}
+
+function flashNotesNotice(message) {
+  $notesBoard.hidden = false;
+  let notice = $notesBoard.querySelector('.notes-notice');
+  if (!notice) {
+    notice = document.createElement('p');
+    notice.className = 'notes-notice';
+    $notesBoard.appendChild(notice);
+  }
+  notice.textContent = message;
+  clearTimeout(notice._timer);
+  notice._timer = setTimeout(() => notice.remove(), 5000);
+}
+
+function hasNoteForTurn(turnId) {
+  return !!turnId && transcriptNotes.some(note => note.turnId === turnId);
+}
+
+function updateNoteMarks() {
+  $transcriptContainer.querySelectorAll('.transcript-line[data-turn-id]').forEach(line => {
+    line.classList.toggle('noted', hasNoteForTurn(line.dataset.turnId));
+  });
+}
+
+function getFocusNotes() {
+  return ConversationNotes.readFocusNotes(transcriptNotes.filter(note => note.pinned));
+}
+
+function serializeTranscriptNotes() {
+  return transcriptNotes.map(note => ({
+    id: note.id,
+    quote: note.quote,
+    text: note.text,
+    turnId: note.turnId,
+    speakerId: note.speakerId,
+    speakerLabel: getSpeakerLabel(note.speakerId),
+    role: speakerRoleMap[note.speakerId] || '',
+    displayName: getSpeakerDisplayName(note.speakerId),
+    createdAt: new Date(note.createdAt).toISOString(),
+    pinned: !!note.pinned
+  }));
+}
+
+function renderNotesBoard() {
+  if (!$notesBoard) return;
+  const pinned = ConversationNotes.pinnedNotes(transcriptNotes);
+  const others = transcriptNotes.filter(note => !note.pinned).slice().reverse();
+  if (transcriptNotes.length === 0) {
+    $notesBoard.hidden = true;
+    $notesBoard.innerHTML = '';
+    return;
+  }
+
+  $notesBoard.hidden = false;
+  $notesBoard.innerHTML = '';
+
+  if (pinned.length > 0) {
+    const head = document.createElement('p');
+    head.className = 'notes-head';
+    head.textContent = `我的标注 · 置顶 ${pinned.length}/${ConversationNotes.PINNED_NOTE_LIMIT}`;
+    const sub = document.createElement('span');
+    sub.className = 'notes-sub';
+    sub.textContent = 'AI 出题会顺着这些方向';
+    head.appendChild(sub);
+    $notesBoard.appendChild(head);
+
+    const list = document.createElement('ul');
+    list.className = 'notes-list';
+    pinned.forEach(note => list.appendChild(createNoteItem(note)));
+    $notesBoard.appendChild(list);
+  }
+
+  if (others.length > 0) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'notes-more';
+    toggle.setAttribute('aria-expanded', String(notesShowOthers));
+    toggle.textContent = `${notesShowOthers ? '收起' : '未置顶的标注'} ${others.length}`;
+    toggle.addEventListener('click', () => {
+      notesShowOthers = !notesShowOthers;
+      renderNotesBoard();
+    });
+    $notesBoard.appendChild(toggle);
+
+    if (notesShowOthers) {
+      const list = document.createElement('ul');
+      list.className = 'notes-list notes-list-others';
+      others.forEach(note => list.appendChild(createNoteItem(note)));
+      $notesBoard.appendChild(list);
+    }
+  }
+}
+
+function createNoteItem(note) {
+  const item = document.createElement('li');
+  item.className = 'note';
+  item.dataset.noteId = note.id;
+  if (note.pinned) item.classList.add('pinned');
+
+  const quote = document.createElement('button');
+  quote.type = 'button';
+  quote.className = 'note-quote';
+  quote.dataset.noteAction = 'jump';
+  quote.title = note.turnId ? '定位到原话' : '原话来自识别中的草稿';
+  quote.disabled = !note.turnId;
+
+  const meta = document.createElement('span');
+  meta.className = 'note-meta';
+  const who = document.createElement('b');
+  who.textContent = getSpeakerDisplayName(note.speakerId) || '未识别';
+  const time = document.createElement('time');
+  const created = new Date(note.createdAt);
+  time.dateTime = created.toISOString();
+  time.textContent = formatTime(created).slice(0, 5);
+  meta.appendChild(who);
+  meta.appendChild(time);
+
+  const quoteText = document.createElement('span');
+  quoteText.className = 'note-quote-text';
+  quoteText.textContent = `「${note.quote}」`;
+
+  quote.appendChild(meta);
+  quote.appendChild(quoteText);
+  item.appendChild(quote);
+
+  if (note.text) {
+    const text = document.createElement('p');
+    text.className = 'note-text note-text-editable';
+    text.dataset.noteAction = 'edit';
+    text.dataset.noteId = note.id;
+    text.setAttribute('role', 'button');
+    text.tabIndex = 0;
+    text.title = '点击修改这条标注';
+    text.textContent = note.text;
+    item.appendChild(text);
+  }
+
+  const actions = document.createElement('span');
+  actions.className = 'note-actions';
+  actions.appendChild(noteActionButton(note.id, 'edit', '改', note.text ? '修改这条标注' : '补一句话'));
+  actions.appendChild(noteActionButton(
+    note.id,
+    'pin',
+    note.pinned ? 'unpin' : 'pin',
+    note.pinned ? '取消置顶（不再作为出题关注点）' : '置顶（作为出题关注点）',
+    note.pinned
+  ));
+  actions.appendChild(noteActionButton(note.id, 'delete', 'trash', '删除这条标注'));
+  item.appendChild(actions);
+
+  return item;
+}
+
+function noteActionButton(noteId, action, icon, title, pressed) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'card-action';
+  button.dataset.noteAction = action;
+  button.dataset.noteId = noteId;
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  if (typeof pressed === 'boolean') button.setAttribute('aria-pressed', String(pressed));
+  if (icon === '改') {
+    button.classList.add('note-action-text');
+    button.textContent = '改';
+  } else {
+    button.innerHTML = `<svg class="icon" aria-hidden="true"><use href="icons.svg#${icon}"/></svg>`;
+  }
+  return button;
+}
+
+function handleNotesBoardClick(event) {
+  const action = event.target.closest('[data-note-action]');
+  if (!action) return;
+  const kind = action.dataset.noteAction;
+  const noteId = action.dataset.noteId || action.closest('.note')?.dataset.noteId || '';
+  if (kind === 'jump') return jumpToTurn(action.closest('.note')?.dataset.noteId || '');
+  if (kind === 'edit') return startNoteEdit(noteId);
+  if (kind === 'pin') return toggleTranscriptNotePin(noteId);
+  if (kind === 'delete') return removeTranscriptNote(noteId);
+  if (kind === 'save-edit') return finishNoteEdit(noteId, true);
+  if (kind === 'cancel-edit') return finishNoteEdit(noteId, false);
+}
+
+function startNoteEdit(noteId) {
+  const note = transcriptNotes.find(item => item.id === noteId);
+  if (!note) return;
+  const item = $notesBoard.querySelector(`.note[data-note-id="${noteId}"]`);
+  if (!item || item.querySelector('.note-edit')) return;
+
+  const existing = item.querySelector('.note-text');
+  const editor = document.createElement('textarea');
+  editor.className = 'note-edit';
+  editor.rows = 2;
+  editor.maxLength = ConversationNotes.NOTE_TEXT_MAX_CHARS;
+  editor.value = note.text;
+  editor.setAttribute('aria-label', '修改标注');
+  editor.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.stopPropagation();
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      finishNoteEdit(noteId, true);
+    } else if (event.key === 'Escape') {
+      finishNoteEdit(noteId, false);
+    }
+  });
+
+  const actions = document.createElement('span');
+  actions.className = 'note-edit-actions';
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'btn btn-primary btn-compact';
+  save.dataset.noteAction = 'save-edit';
+  save.dataset.noteId = noteId;
+  save.textContent = '保存';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'btn btn-plain btn-compact';
+  cancel.dataset.noteAction = 'cancel-edit';
+  cancel.dataset.noteId = noteId;
+  cancel.textContent = '取消';
+  actions.appendChild(cancel);
+  actions.appendChild(save);
+
+  if (existing) existing.replaceWith(editor);
+  else item.insertBefore(editor, item.querySelector('.note-actions'));
+  item.insertBefore(actions, item.querySelector('.note-actions'));
+  editor.focus({ preventScroll: true });
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+}
+
+function finishNoteEdit(noteId, save) {
+  const item = $notesBoard.querySelector(`.note[data-note-id="${noteId}"]`);
+  const editor = item?.querySelector('.note-edit');
+  if (!item || !editor) return;
+  const note = transcriptNotes.find(entry => entry.id === noteId);
+  if (note && save) {
+    note.text = ConversationNotes.normalizeNoteText(editor.value);
+    renderNotesBoard();
+    return;
+  }
+  renderNotesBoard();
+}
+
+function toggleTranscriptNotePin(noteId) {
+  const note = transcriptNotes.find(item => item.id === noteId);
+  if (!note) return;
+  if (!note.pinned && !ConversationNotes.canPinNote(transcriptNotes)) {
+    flashNotesNotice(`最多置顶 ${ConversationNotes.PINNED_NOTE_LIMIT} 条标注，先取消一条再置顶`);
+    return;
+  }
+  note.pinned = !note.pinned;
+  renderNotesBoard();
+}
+
+function removeTranscriptNote(noteId) {
+  const index = transcriptNotes.findIndex(item => item.id === noteId);
+  if (index < 0) return;
+  transcriptNotes.splice(index, 1);
+  renderNotesBoard();
+  updateNoteMarks();
+}
+
+function jumpToTurn(noteId) {
+  const note = transcriptNotes.find(item => item.id === noteId);
+  const line = note && note.turnId
+    ? $transcriptContainer.querySelector(`.transcript-line[data-turn-id="${note.turnId}"]`)
+    : null;
+  if (!line) return;
+  line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  line.classList.remove('note-flash');
+  void line.offsetWidth;
+  line.classList.add('note-flash');
+  setTimeout(() => line.classList.remove('note-flash'), 1500);
 }
 
 function resetDeepState() {
@@ -1367,7 +1821,8 @@ async function generateSuggestions() {
         previousSummary: shouldUseConversationMemory() ? conversationMemory : '',
         questionHistory: serializeQuestionHistory(),
         sceneMode: $sceneMode.value,
-        customPrompt: $customPrompt.value || ''
+        customPrompt: $customPrompt.value || '',
+        focusNotes: getFocusNotes()
       })
     });
 
@@ -1554,7 +2009,8 @@ async function generateDeepSuggestions(triggerType, sourceRound = null, options 
         questionHistory: serializeQuestionHistory(),
         contextAgeMs,
         allowStaleContext: !!options.allowStaleContext,
-        triggerType
+        triggerType,
+        focusNotes: getFocusNotes()
       })
     });
 
@@ -2079,6 +2535,7 @@ function buildExportPayload(source) {
       suggestionCount,
       uploadedMaterial: scriptMeta ? { ...scriptMeta } : null
     },
+    notes: serializeTranscriptNotes(),
     suggestionGroups: serializeSuggestionGroups(),
     questionLedger: questionLedger.map(item => ({ ...item })),
     conversationMemory,
@@ -2182,6 +2639,13 @@ function buildExportMarkdown(exportData) {
     exportData.recap.error
       ? `> AI 整理失败：${escapeMarkdownInline(exportData.recap.error)}\n\n以下内容保留原始记录，方便手动复盘。`
       : (exportData.recap.markdown || '（AI 未返回整理内容）')
+  ].join('\n\n'));
+
+  lines.push([
+    '## 我的现场标注',
+    ConversationNotes.notesMarkdown(exportData.notes || [], {
+      formatWhen: note => formatReadableDateTime(note.createdAt)
+    })
   ].join('\n\n'));
 
   lines.push([
