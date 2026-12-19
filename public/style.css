@@ -144,3 +144,44 @@ body.large-text { --question-size:26px; --latest-size:32px; --transcript-size:20
   :root { --latest-size:24px; --question-size:20px; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; scroll-behavior:auto !important; } }
+
+/* ── 共驾标注（框选 → 写想法 → 置顶）──────────────────────
+   荧光笔黄只给使用者自己写的东西，和品牌青蓝、深度追问蜜桃区分开。 */
+:root { --note-tint:#fbf3d0; --note-line:#efdf9c; --note-ink:#6f5410; }
+.transcript-list ::selection { background:#f6e39a; color:var(--ink); }
+.notes-board { flex-shrink:0; margin:0 18px 10px; padding:10px 12px 6px; border:1px solid var(--note-line); border-radius:10px; background:var(--note-tint); }
+.notes-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 6px; color:var(--note-ink); font-size:12px; font-weight:600; }
+.notes-sub { color:var(--muted); font-weight:400; }
+.notes-notice { margin:6px 0 2px; color:var(--note-ink); font-size:12px; line-height:1.6; }
+.notes-list { list-style:none; margin:0; padding:0; max-height:30vh; overflow-y:auto; }
+.note { position:relative; padding:7px 74px 7px 0; border-top:1px solid #6f54101a; }
+.note:first-child { border-top:0; }
+.note-quote { display:block; width:100%; padding:0; border:0; background:none; text-align:left; color:inherit; }
+.note-quote:disabled { cursor:default; }
+.note-quote:not(:disabled):hover .note-quote-text { text-decoration:underline; text-decoration-color:var(--note-line); text-underline-offset:3px; }
+.note-meta { display:inline-flex; gap:6px; margin-right:6px; color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.note-meta b { color:var(--secondary); font-weight:600; }
+.note-quote-text { color:var(--secondary); font-size:13px; line-height:1.6; }
+.note-text { margin:3px 0 0; color:var(--ink); font-size:15px; font-weight:600; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.note-text-editable { cursor:text; border-radius:5px; }
+.note-text-editable:hover { background:#fff8dc80; }
+.note-text-editable:focus-visible { outline:2px solid var(--note-line); outline-offset:2px; }
+.note-actions { position:absolute; top:5px; right:0; display:flex; gap:2px; opacity:.4; transition:opacity .15s; }
+.note:hover .note-actions,.note-actions:focus-within { opacity:1; }
+.note-actions .card-action { width:24px; height:24px; }
+.note-action-text { font-size:11px; font-weight:600; }
+.note-edit { width:100%; margin:4px 0 0; padding:7px 9px; border:1px solid var(--note-line); border-radius:7px; background:var(--sheet); color:var(--ink); font-size:14px; line-height:1.55; resize:vertical; }
+.note-edit-actions { display:flex; justify-content:flex-end; gap:6px; margin-top:6px; }
+.btn-compact { min-height:30px; padding:5px 12px; font-size:12px; }
+.btn-plain { background:transparent; }
+.notes-more { display:inline-flex; align-items:center; gap:4px; margin:4px 0; padding:2px 0; border:0; background:none; color:var(--muted); font-size:12px; }
+.notes-more:hover { color:var(--note-ink); }
+.transcript-line.noted .transcript-content { box-shadow:inset 3px 0 0 var(--note-line); padding-left:9px; margin-left:-9px; }
+.transcript-line.note-flash .transcript-content { animation:note-flash 1.4s ease; }
+@keyframes note-flash { 0%,40% { background:var(--note-tint); } 100% { background:transparent; } }
+.note-composer { position:fixed; z-index:30; max-width:calc(100vw - 24px); padding:10px 12px; border:1px solid var(--note-line); border-radius:10px; background:var(--sheet); box-shadow:0 12px 38px #252d3426; }
+.note-composer .note-quote { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; margin:0 0 8px; padding:2px 0 2px 8px; border-left:3px solid var(--note-line); color:var(--secondary); font-size:13px; line-height:1.55; }
+.note-composer textarea { width:100%; padding:7px 9px; border:1px solid var(--note-line); border-radius:7px; background:var(--sheet); color:var(--ink); font-size:14px; line-height:1.55; resize:vertical; }
+.note-composer-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; }
+.note-hint { margin-right:auto; color:var(--muted); font-size:11px; }
+@media (max-width:700px) { .notes-board { margin:0 12px 10px; padding:8px 10px 4px; } .notes-list { max-height:26vh; } .note { padding-right:68px; } .note-hint { display:none; } }

@@ -55,11 +55,12 @@
     <section class="panel panel-transcript" aria-labelledby="transcriptTitle">
       <div class="panel-header"><h2 id="transcriptTitle">转写</h2><span id="charCount" class="count">0 字</span><button id="btnScrollLock" class="icon-button compact scroll-button" onclick="toggleScrollLock()" aria-label="自动滚动" aria-pressed="true" title="自动滚动：开"><svg class="icon" aria-hidden="true"><use href="icons.svg#follow"/></svg></button></div>
       <div id="speakerRoleControls" class="speaker-role-controls" hidden></div>
+      <div id="notesBoard" class="notes-board" hidden></div>
       <div id="transcriptContainer" class="transcript-list"><div class="empty-state"><svg class="empty-icon" aria-hidden="true"><use href="icons.svg#mic"/></svg><p>还没开始录音</p></div></div>
     </section>
   </main>
   <footer class="statusbar" role="status"><span class="status-left"><span class="status-dot" id="statusDot"></span><span id="statusText">就绪</span></span><span id="asrStatus">ASR: 未启动</span><span id="llmStatus">LLM: 待命</span><span id="modelSummary" class="model-summary"></span></footer>
   <dialog id="sceneDialog" aria-labelledby="sceneDialogTitle"><div class="popover-heading"><h2 id="sceneDialogTitle">选择场景</h2><button class="icon-button" onclick="document.getElementById('sceneDialog').close()" aria-label="关闭场景选择"><svg class="icon" aria-hidden="true"><use href="icons.svg#close"/></svg></button></div><div id="sceneDialogOptions" class="scene-grid"></div></dialog>
-  <script src="question-quality.js"></script><script src="workbench.js"></script><script src="app.js"></script>
+  <script src="question-quality.js"></script><script src="conversation-notes.js"></script><script src="workbench.js"></script><script src="app.js"></script>
 </body>
 </html>
