@@ -2,6 +2,7 @@
   "name": "ba-tian-liao-xia-qu",
   "version": "1.0.0",
   "description": "把天聊下去 - 实时对话 AI 副驾应用",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -7,7 +7,7 @@
 实时听你说话，帮你识别问题、洞察风险、想清楚下一句。
 
 [![Node.js](https://img.shields.io/badge/Node.js-18+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 
 </div>
 
@@ -362,7 +362,11 @@ git checkout -b feature/your-feature
 
 ## 📄 License
 
-[MIT](LICENSE) — 自由使用，自由修改。
+自引入新许可的提交起，本项目的原创代码与文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，源码可见。此前按 [MIT](https://github.com/bangzhu-commit/chat-copilot/blob/90ae2a7788532e41633574ccd27fcca10eeaf361/LICENSE) 发布的版本继续适用原许可。
+
+独立开发者可以按第 2(c) 条使用 Claude 或 Claude Code 开发自己的项目。第 2(a) 条排除的主体包括 Anthropic、其关联方及代表它们行事的人员。使用这些工具不会授予 Anthropic 留存本项目内容、用其训练或评测模型等权利。上传前请核对服务的数据处理条款。
+
+Lucide 和源自 Feather 的图标沿用[各自的 ISC 或 MIT 许可](public/icons-LICENSE)。第三方依赖与其他第三方素材仍按各自原许可使用。
 
 ---
 
@@ -447,4 +451,8 @@ OpenRouter users can set `LLM_REASONING_FAST`, `LLM_REASONING_DEEP`, and `LLM_RE
 
 ## License
 
-[MIT](LICENSE)
+Starting with the commit introducing [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), the project's original code and documentation are source-available under that license. Earlier [MIT releases](https://github.com/bangzhu-commit/chat-copilot/blob/90ae2a7788532e41633574ccd27fcca10eeaf361/LICENSE) retain their original terms.
+
+Independent developers may use Claude or Claude Code for their own projects under Section 2(c). Section 2(a) excludes Anthropic, its affiliates and others acting on their behalf. Tool use grants Anthropic no rights to retain, train on, evaluate on or otherwise use the licensed work. Check the service’s data handling terms before uploading it.
+
+Lucide and Feather-derived icons retain their [ISC and MIT notices](public/icons-LICENSE). Third-party dependencies and other third-party materials retain their own licenses.
